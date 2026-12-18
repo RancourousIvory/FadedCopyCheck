@@ -5,16 +5,17 @@ using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Windowing;
 using Lumina.Excel.Sheets;
+using RancourousIvory.Theme;
 
 namespace FadedCopyCheck;
 
 /// <summary>/fadedcopy window: a shopping list for the copies you hold, and every faded copy's learned status.</summary>
-public sealed class MainWindow : Window
+public sealed class MainWindow : ThemedWindow
 {
-    private static readonly Vector4 Green = new(0.45f, 0.85f, 0.45f, 1);
-    private static readonly Vector4 Red = new(1f, 0.45f, 0.45f, 1);
-    private static readonly Vector4 Amber = new(1f, 0.75f, 0.3f, 1);
-    private static readonly Vector4 Grey = new(0.62f, 0.62f, 0.62f, 1);
+    private static readonly Vector4 Green = MammetTheme.Good;
+    private static readonly Vector4 Red = MammetTheme.Bad;
+    private static readonly Vector4 Amber = MammetTheme.Warn;
+    private static readonly Vector4 Grey = MammetTheme.Muted;
 
     private readonly Plugin plugin;
     private readonly (uint Id, string Name)[] copies;
