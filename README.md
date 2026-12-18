@@ -72,12 +72,12 @@ English game clients only, for now. Want another language? [Open an issue](https
 
 ## Install
 
-Faded Copy Check isn't in the official Dalamud plugin list. Add its custom repository instead:
+Faded Copy Check isn't in the official Dalamud plugin list. Add the [Mammet Plugins](https://github.com/RancourousIvory/MammetPlugins) custom repository instead; it covers all my plugins, so skip to step 3 if you already have it:
 
 1. In game, type `/xlsettings` and open the **Experimental** tab.
 2. Under **Custom Plugin Repositories**, paste this URL into an empty row, click **+**, tick **Enabled**, and **Save**:
    ```
-   https://raw.githubusercontent.com/RancourousIvory/FadedCopyCheck/main/repo.json
+   https://raw.githubusercontent.com/RancourousIvory/MammetPlugins/main/repo.json
    ```
 3. Type `/xlplugins`, search for **Faded Copy Check** and install it. Updates arrive through the plugin installer like any other plugin.
 
@@ -94,7 +94,7 @@ After a rebuild, disable and re-enable the plugin (or turn on auto-reload in the
 
 ## Releasing
 
-Push a version tag such as `v0.4.0.0`. The Release workflow builds the plugin with that version, attaches `latest.zip` to a GitHub release, and updates `repo.json` on `main`.
+Push a version tag such as `v0.4.0.0`. The Release workflow builds the plugin with that version, attaches `latest.zip` to a GitHub release, and updates `repo.json` on `main`. [Mammet Plugins](https://github.com/RancourousIvory/MammetPlugins) picks that file up within the hour.
 
 ## Testing
 
