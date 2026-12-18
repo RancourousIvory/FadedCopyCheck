@@ -26,6 +26,12 @@ public sealed class MainWindow : ThemedWindow
     private Planner? plan;
     private DateTime scannedAt;
     private string scanSource = "";
+    /// <summary>What the last scan found for each copy and material, so drawing never asks Allagan Tools.</summary>
+    private readonly Dictionary<uint, Holding> holdings = new();
+    /// <summary>When to scan after a login; null when no scan is due.</summary>
+    private DateTime? scanAt;
+    /// <summary>Bags, unlocks and Allagan Tools need a moment after login.</summary>
+    private static readonly TimeSpan LoginWait = TimeSpan.FromSeconds(5);
 
     public MainWindow(Plugin plugin) : base("Faded Copy Check###FadedCopyCheckMain")
     {
@@ -38,25 +44,54 @@ public sealed class MainWindow : ThemedWindow
         SizeCondition = ImGuiCond.FirstUseEver;
     }
 
-    public override void OnOpen() => Scan();
+    public override void OnOpen()
+    {
+        if (scanAt == null)
+            Scan();
+    }
+
+    /// <summary>Drops the old character's plan: its spare copies mustn't be read as the next character's.</summary>
+    public void OnLogout()
+    {
+        plan = null;
+        holdings.Clear();
+        scanAt = null;
+    }
+
+    public void OnLogin() => scanAt = DateTime.UtcNow + LoginWait;
 
     /// <summary>Counts every faded copy and material once (Allagan Tools when present) and plans the crafts.</summary>
     private void Scan()
     {
+        scanAt = null;
+        holdings.Clear();
         if (!Plugin.ClientState.IsLoggedIn)
         {
             plan = null;
             return;
         }
-        plan = new Planner(plugin.Index, id => plugin.Stock.Get(id).Total, Plugin.IsLearned);
+        plugin.Stock.Clear();
+        plan = new Planner(plugin.Index, id => (holdings[id] = plugin.Stock.Get(id)).Total, Plugin.IsLearned);
         scannedAt = DateTime.Now;
-        scanSource = plugin.Stock.Source == "game"
-            ? "Allagan Tools not found: counted your bags and opened saddlebag only."
-            : $"Counts from {plugin.Stock.Source}: bags, saddlebags and retainers.";
+        scanSource = plugin.Stock.Problem.Length > 0
+            ? $"{plugin.Stock.Problem}: counted your bags and opened saddlebag only."
+            : "Counts from Allagan Tools: bags, saddlebags and retainers.";
     }
+
+    private string Where(uint id) => holdings.TryGetValue(id, out var h) ? Plugin.Where(h) : "";
 
     public override void Draw()
     {
+        if (scanAt is { } due && DateTime.UtcNow >= due)
+            Scan();
+
+        var showCraft = plugin.Config.ShowCraft;
+        if (ImGui.Checkbox("Show recipe and materials in the tooltip", ref showCraft))
+        {
+            plugin.Config.ShowCraft = showCraft;
+            plugin.Config.Save();
+        }
+
         if (!ImGui.BeginTabBar("tabs"))
             return;
         if (ImGui.BeginTabItem("Shopping list"))
@@ -79,7 +114,7 @@ public sealed class MainWindow : ThemedWindow
         ImGui.SameLine();
         if (plan == null)
         {
-            ImGui.TextColored(Grey, "Log in to scan.");
+            ImGui.TextColored(Grey, scanAt == null ? "Log in to scan." : "Scanning in a few seconds.");
             return;
         }
         ImGui.TextColored(Grey, $"{scanSource} ({scannedAt:t})");
@@ -123,7 +158,7 @@ public sealed class MainWindow : ThemedWindow
                 ImGui.TableNextColumn();
                 ImGui.TextColored(m.ToBuy > 0 ? Red : Green, m.ToBuy.ToString());
                 ImGui.TableNextColumn();
-                var where = Plugin.Where(plugin.Stock.Get(m.Material.ItemId));
+                var where = Where(m.Material.ItemId);
                 if (m.ToBuy > 0)
                     ImGui.TextWrapped(where.Length > 0 ? $"{where}; {Plugin.HowToGet(m.Material)}" : Plugin.HowToGet(m.Material));
                 else
@@ -176,14 +211,11 @@ public sealed class MainWindow : ThemedWindow
 
         if (plan.Kept.Count > 0 && ImGui.CollapsingHeader($"Keep for those rolls ({plan.Kept.Sum(s => s.Count)}): don't sell"))
             foreach (var (id, n) in plan.Kept.OrderBy(s => copyNames[s.CopyId]))
-                ImGui.TextColored(Amber, $"{copyNames[id]} x{n}  ({Plugin.Where(plugin.Stock.Get(id))})");
+                ImGui.TextColored(Amber, $"{copyNames[id]} x{n}  ({Where(id)})");
 
         if (plan.Spare.Count > 0 && ImGui.CollapsingHeader($"Spare copies ({plan.Spare.Sum(s => s.Count)}): every roll they make is learned or already planned; safe to sell"))
             foreach (var (id, n) in plan.Spare.OrderBy(s => copyNames[s.CopyId]))
-            {
-                var where = Plugin.Where(plugin.Stock.Get(id));
-                ImGui.TextColored(Grey, $"{copyNames[id]} x{n}  ({where})");
-            }
+                ImGui.TextColored(Grey, $"{copyNames[id]} x{n}  ({Where(id)})");
     }
 
     private void DrawAll()
@@ -194,12 +226,9 @@ public sealed class MainWindow : ThemedWindow
         else
             ImGui.TextColored(Grey, tip.LastIssue);
 
-        var showCraft = plugin.Config.ShowCraft;
-        if (ImGui.Checkbox("Show recipe and materials in the tooltip", ref showCraft))
-        {
-            plugin.Config.ShowCraft = showCraft;
-            plugin.Config.Save();
-        }
+        var loggedIn = Plugin.ClientState.IsLoggedIn;
+        if (!loggedIn)
+            ImGui.TextColored(Grey, "Log in to see which rolls you've learned.");
 
         ImGui.Checkbox("Only not learned", ref onlyNotLearned);
         ImGui.SameLine();
@@ -219,7 +248,7 @@ public sealed class MainWindow : ThemedWindow
                 continue;
             foreach (var roll in plugin.Index.ByCopy[id])
             {
-                var learned = Plugin.IsLearned(roll);
+                var learned = loggedIn && Plugin.IsLearned(roll);
                 if (onlyNotLearned && learned)
                     continue;
                 ImGui.TableNextRow();
@@ -228,7 +257,10 @@ public sealed class MainWindow : ThemedWindow
                 ImGui.TableNextColumn();
                 ImGui.TextUnformatted(roll.CopiesNeeded > 1 ? $"{roll.Song} ({roll.CopiesNeeded}-copy recipe)" : roll.Song);
                 ImGui.TableNextColumn();
-                ImGui.TextColored(learned ? Green : Red, learned ? Plugin.Learned : Plugin.NotLearned);
+                if (loggedIn)
+                    ImGui.TextColored(learned ? Green : Red, learned ? Plugin.Learned : Plugin.NotLearned);
+                else
+                    ImGui.TextColored(Grey, "-");
             }
         }
         ImGui.EndTable();

@@ -1,13 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Dalamud.Plugin.Ipc.Exceptions;
 using FFXIVClientStructs.FFXIV.Client.Game;
 
 namespace FadedCopyCheck;
 
 /// <summary>How many of an item you have and where.</summary>
 /// <param name="Retainers">Retainer name and count, for retainers holding any.</param>
-/// <param name="RetainersKnown">False when Allagan Tools isn't there to ask, so retainers weren't checked.</param>
+/// <param name="RetainersKnown">False when Allagan Tools can't be asked, so retainers weren't checked.</param>
 public sealed record Holding(int Bags, int Saddlebag, IReadOnlyList<(string Name, int Count)> Retainers, bool RetainersKnown)
 {
     public int Total => Bags + Saddlebag + Retainers.Sum(r => r.Count);
@@ -23,13 +24,19 @@ public sealed unsafe class Stock
     private static readonly uint[] BagCategories = [1];       // CharacterBags
     private static readonly uint[] SaddleCategories = [2, 3]; // CharacterSaddleBags, CharacterPremiumSaddleBags
     private static readonly uint[] RetainerCategories = [4];  // RetainerBags
+    private static readonly uint[] AllCategories = [1, 2, 3, 4];
     private static readonly TimeSpan CacheFor = TimeSpan.FromSeconds(5);
 
     private readonly Configuration config;
     private readonly Dictionary<uint, (DateTime At, Holding Holding)> cache = new();
+    private DateTime checkedAt = DateTime.MinValue;
+    private HashSet<ulong>? retainerIds;
     private DateTime namesCheckedAt = DateTime.MinValue;
 
-    public string Source { get; private set; } = "";
+    private const string TooOld = "Allagan Tools is too old (update it)";
+
+    /// <summary>Why retainers can't be counted, or empty when Allagan Tools answers.</summary>
+    public string Problem { get; private set; } = "";
 
     public Stock(Configuration config) => this.config = config;
 
@@ -39,39 +46,89 @@ public sealed unsafe class Stock
         if (cache.TryGetValue(itemId, out var hit) && now - hit.At < CacheFor)
             return hit.Holding;
         RememberRetainerNames(now);
-        var holding = FromAllagan(itemId) ?? FromGame(itemId);
+        var holding = FromAllagan(itemId, now) ?? FromGame(itemId);
         cache[itemId] = (now, holding);
         return holding;
     }
 
-    private Holding? FromAllagan(uint itemId)
+    /// <summary>Forgets every cached count, so the next ask is fresh (Rescan, logout).</summary>
+    public void Clear()
     {
+        cache.Clear();
+        checkedAt = DateTime.MinValue;
+        retainerIds = null;
+    }
+
+    private Holding? FromAllagan(uint itemId, DateTime now)
+    {
+        if (now - checkedAt >= CacheFor)
+        {
+            checkedAt = now;
+            retainerIds = OwnedRetainers();
+        }
+        if (retainerIds == null)
+            return null;
         try
         {
-            var pi = Plugin.PluginInterface;
-            if (!pi.GetIpcSubscriber<bool>("AllaganTools.IsInitialized").InvokeFunc())
-                return null;
-            var counts = pi.GetIpcSubscriber<uint, bool, uint[], bool, Dictionary<ulong, uint>>("AllaganTools.GetItemCountsByCharacter");
+            var counts = Plugin.PluginInterface.GetIpcSubscriber<uint, bool, uint[], bool, Dictionary<ulong, uint>>("AllaganTools.GetItemCountsByCharacter");
+            // Most items are held nowhere: one call settles those, and only held items need the split by place.
+            var anywhere = counts.InvokeFunc(itemId, false, AllCategories, false);
+            Problem = ""; // only a count that worked clears it, so a lasting problem is logged once
+            if (anywhere.Values.All(n => n == 0))
+                return new Holding(0, 0, [], true);
+
             var me = Plugin.PlayerState.ContentId;
             int Mine(uint[] categories) =>
                 (int)counts.InvokeFunc(itemId, true, categories, false).Where(kv => kv.Key == me).Sum(kv => kv.Value);
-
-            var retainerIds = pi.GetIpcSubscriber<bool, HashSet<ulong>>("AllaganTools.GetCharactersOwnedByActive").InvokeFunc(false);
+            var owned = retainerIds;
             var retainers = counts.InvokeFunc(itemId, false, RetainerCategories, false)
-                .Where(kv => kv.Value > 0 && retainerIds.Contains(kv.Key))
+                .Where(kv => kv.Value > 0 && owned.Contains(kv.Key))
                 .Select(kv => (config.RetainerNames.GetValueOrDefault(kv.Key, "a retainer"), (int)kv.Value))
                 .OrderByDescending(r => r.Item2)
                 .ToList();
-            Source = "Allagan Tools";
             return new Holding(Mine(BagCategories), Mine(SaddleCategories), retainers, true);
         }
         catch (Exception e)
         {
-            if (Source != "game")
-                Plugin.Log.Information($"Faded Copy Check: Allagan Tools not available ({e.GetType().Name}); counting bags only");
-            Source = "game";
+            retainerIds = null; // don't ask again for every other item; the next check is in a few seconds
+            SetProblem(e is IpcNotReadyError ? TooOld : "Allagan Tools returned an error", e);
             return null;
         }
+    }
+
+    /// <summary>The active character's retainer ids, or null (with <see cref="Problem"/> set) when Allagan Tools can't be asked.</summary>
+    private HashSet<ulong>? OwnedRetainers()
+    {
+        var pi = Plugin.PluginInterface;
+        try
+        {
+            if (!pi.GetIpcSubscriber<bool>("AllaganTools.IsInitialized").InvokeFunc())
+            {
+                SetProblem("Allagan Tools is still loading");
+                return null;
+            }
+        }
+        catch (Exception e)
+        {
+            SetProblem(e is IpcNotReadyError ? "Allagan Tools not found" : "Allagan Tools returned an error", e);
+            return null;
+        }
+        try
+        {
+            return pi.GetIpcSubscriber<bool, HashSet<ulong>>("AllaganTools.GetCharactersOwnedByActive").InvokeFunc(false);
+        }
+        catch (Exception e)
+        {
+            SetProblem(e is IpcNotReadyError ? TooOld : "Allagan Tools returned an error", e);
+            return null;
+        }
+    }
+
+    private void SetProblem(string problem, Exception? e = null)
+    {
+        if (Problem != problem)
+            Plugin.Log.Information($"Faded Copy Check: {problem}; counting bags only{(e == null ? "" : $" ({e.GetType().Name}: {e.Message})")}");
+        Problem = problem;
     }
 
     private static Holding FromGame(uint itemId)

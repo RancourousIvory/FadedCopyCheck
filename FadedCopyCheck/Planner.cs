@@ -60,17 +60,24 @@ public sealed class Planner
         var crafts = new List<PlannedCraft>();
         var blocked = new List<BlockedCraft>();
         var kept = new Dictionary<uint, int>();
+        var waiting = new List<(Roll Roll, List<uint> Copies)>();
         foreach (var roll in unlearned)
         {
             var copies = roll.Craft.Materials.Where(m => m.Kind == MaterialKind.FadedCopy).Select(m => m.ItemId).ToList();
-            var missing = copies.Where(c => have.GetValueOrDefault(c) <= 0).ToList();
-            if (missing.Count == 0)
+            if (copies.All(c => have.GetValueOrDefault(c) > 0))
             {
                 foreach (var c in copies)
                     have[c]--;
                 crafts.Add(new PlannedCraft(roll, copies));
             }
-            else if (missing.Count < copies.Count)
+            else
+                waiting.Add((roll, copies));
+        }
+        // Only now reserve copies for rolls that can't be made yet, so they never take one a craftable roll needs.
+        foreach (var (roll, copies) in waiting)
+        {
+            var missing = copies.Where(c => have.GetValueOrDefault(c) <= 0).ToList();
+            if (missing.Count < copies.Count)
             {
                 blocked.Add(new BlockedCraft(roll, missing));
                 // The copies held toward it are kept, so they aren't listed as spare (and sold).

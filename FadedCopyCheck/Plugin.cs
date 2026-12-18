@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using Dalamud.Game.Command;
 using Dalamud.Game.Text.SeStringHandling;
@@ -53,8 +54,10 @@ public sealed unsafe class Plugin : IDalamudPlugin
         mainWindow = new MainWindow(this);
         windows.AddWindow(mainWindow);
         PluginInterface.UiBuilder.Draw += windows.Draw;
-        PluginInterface.UiBuilder.OpenMainUi += mainWindow.Toggle;
-        PluginInterface.UiBuilder.OpenConfigUi += mainWindow.Toggle;
+        PluginInterface.UiBuilder.OpenMainUi += OpenWindow;
+        PluginInterface.UiBuilder.OpenConfigUi += OpenWindow;
+        ClientState.Login += OnLogin;
+        ClientState.Logout += OnLogout;
 
         CommandManager.AddHandler(Command, new CommandInfo(OnCommand)
         {
@@ -66,10 +69,26 @@ public sealed unsafe class Plugin : IDalamudPlugin
     {
         CommandManager.RemoveHandler(Command);
         PluginInterface.UiBuilder.Draw -= windows.Draw;
-        PluginInterface.UiBuilder.OpenMainUi -= mainWindow.Toggle;
-        PluginInterface.UiBuilder.OpenConfigUi -= mainWindow.Toggle;
+        PluginInterface.UiBuilder.OpenMainUi -= OpenWindow;
+        PluginInterface.UiBuilder.OpenConfigUi -= OpenWindow;
+        ClientState.Login -= OnLogin;
+        ClientState.Logout -= OnLogout;
         windows.RemoveAllWindows();
         TooltipHook.Dispose();
+    }
+
+    private void OpenWindow() => mainWindow.IsOpen = true;
+
+    private void OnLogin()
+    {
+        Stock.Clear();
+        mainWindow.OnLogin();
+    }
+
+    private void OnLogout(int type, int code)
+    {
+        Stock.Clear();
+        mainWindow.OnLogout();
     }
 
     public void AppendStatus(SeStringBuilder b, List<Roll> rolls)
@@ -124,7 +143,7 @@ public sealed unsafe class Plugin : IDalamudPlugin
             }
         }
         if (retainersUnknown)
-            b.AddText("\n  (Retainers not checked: needs Allagan Tools.)");
+            b.AddText($"\n  (Retainers not checked: {Stock.Problem}.)");
     }
 
     public static string Where(Holding h)
@@ -139,7 +158,7 @@ public sealed unsafe class Plugin : IDalamudPlugin
     public static string HowToGet(Material m) => m.Kind switch
     {
         MaterialKind.FadedCopy => "",
-        _ when m.VendorPrice > 0 => $"buy from a vendor ({m.VendorPrice:N0} gil)",
+        _ when m.VendorPrice > 0 => $"buy from a vendor ({m.VendorPrice.ToString("N0", CultureInfo.InvariantCulture)} gil)",
         _ when m.CraftedBy.Length > 0 => $"craft ({m.CraftedBy}) or buy on the market board",
         _ => "buy on the market board",
     };
@@ -181,7 +200,10 @@ public sealed unsafe class Plugin : IDalamudPlugin
             return;
         }
         if (!ClientState.IsLoggedIn)
+        {
+            Chat.Print("Faded Copy Check: log in to check your copies.");
             return;
+        }
         var items = DataManager.GetExcelSheet<Item>();
         var found = new SortedDictionary<uint, int>();
         var inv = InventoryManager.Instance();
@@ -210,7 +232,7 @@ public sealed unsafe class Plugin : IDalamudPlugin
         }
         foreach (var (id, qty) in found)
         {
-            var b = new SeStringBuilder().AddText($"{items.GetRow(id).Name.ExtractText()} x{qty} — ");
+            var b = new SeStringBuilder().AddText($"{items.GetRow(id).Name.ExtractText()} x{qty} - ");
             AppendStatus(b, Index.ByCopy[id]);
             Chat.Print(b.Build());
         }

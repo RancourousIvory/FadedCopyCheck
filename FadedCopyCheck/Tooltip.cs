@@ -22,6 +22,13 @@ public sealed unsafe class Tooltip : IDisposable
     private readonly Dictionary<string, uint> copyByName = new(StringComparer.Ordinal);
     private bool warnedNotFound;
     private bool warnedCraft;
+    private string lastError = "";
+
+    /// <summary>A few tries in a row cover HoveredItem lagging behind the tooltip; after that, wait before searching again.</summary>
+    private const int TriesBeforeWaiting = 3;
+    private static readonly TimeSpan SearchWait = TimeSpan.FromSeconds(5);
+    private int failedSearches;
+    private DateTime searchAfter = DateTime.MinValue;
 
     /// <summary>Where ItemDetail keeps the name and description; -1 until found.</summary>
     public int ArrayIndex { get; private set; } = -1;
@@ -58,7 +65,7 @@ public sealed unsafe class Tooltip : IDisposable
             var copyId = HoveredCopy();
             if (ArrayIndex < 0)
             {
-                if (copyId == 0)
+                if (copyId == 0 || DateTime.UtcNow < searchAfter)
                     return;
                 Locate(arrays, count, copyId);
                 if (ArrayIndex < 0)
@@ -112,6 +119,9 @@ public sealed unsafe class Tooltip : IDisposable
         catch (Exception e)
         {
             LastIssue = $"Error: {e.Message}";
+            if (lastError == e.Message)
+                return; // this runs for every item hovered: log each problem once
+            lastError = e.Message;
             Plugin.Log.Error(e, "Faded Copy Check: could not add the tooltip line");
         }
     }
@@ -167,6 +177,11 @@ public sealed unsafe class Tooltip : IDisposable
                 Plugin.Log.Information($"Faded Copy Check: ItemDetail text is in string array {a} (name field {nameField}, description field {descField})");
                 return;
             }
+        }
+        if (++failedSearches >= TriesBeforeWaiting)
+        {
+            failedSearches = 0;
+            searchAfter = DateTime.UtcNow + SearchWait;
         }
         LastIssue = $"Couldn't find the tooltip text for {name} in {count} string arrays.";
         if (!warnedNotFound)
