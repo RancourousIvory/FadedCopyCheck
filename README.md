@@ -49,8 +49,8 @@ plans the first alphabetically, and a second copy plans the other. Crystals aren
 
 ## How it works
 
-- **Copy → roll mapping** (`RollIndex.cs`) comes from the game's recipes, not item names, so it works in every
-  client language: a roll recipe is one whose result has the orchestrion-unlock item action (25183); the faded copy
+- **Copy → roll mapping** (`RollIndex.cs`) comes from the game's recipes, not item names:
+  a roll recipe is one whose result has the orchestrion-unlock item action (25183); the faded copy
   is the ingredient in the same UI category that isn't a roll and isn't shared by lots of recipes (the blank rolls).
   The roll's `Item.AdditionalData` is its Orchestrion row.
 - **Learned?** `PlayerState.IsOrchestrionRollUnlocked(orchestrionId)` — the same flag the game uses for
@@ -61,6 +61,10 @@ plans the first alphabetically, and a second copy plans the other. Crystals aren
 - **Tooltip** (`Tooltip.cs`): `PreRequestedUpdate` on the `ItemDetail` addon appends to the description field.
   The string array and field numbers aren't hard-coded: the first time a faded copy is hovered, the plugin searches the
   string arrays for that item's name and description, logs where it found them, and shows them at the top of the window.
+
+## Language support
+
+English game clients only, for now. Want another language? [Open an issue](https://github.com/RancourousIvory/FadedCopyCheck/issues/new) and say which one you play in.
 
 ## Install
 
